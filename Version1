@@ -1,0 +1,1242 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <meta name="theme-color" content="#0A0A0F">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="MOMENTUM">
+  <title>MOMENTUM</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #0A0A0F; overflow-x: hidden; }
+    #root { min-height: 100vh; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <!-- React via CDN -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- localStorage adapter (remplace window.storage de Claude) -->
+  <script>
+    window.storage = {
+      get: async function(key) {
+        var val = localStorage.getItem(key);
+        if (val === null) throw new Error('not found');
+        return { key: key, value: val };
+      },
+      set: async function(key, value) {
+        localStorage.setItem(key, String(value));
+        return { key: key, value: value };
+      },
+      delete: async function(key) {
+        localStorage.removeItem(key);
+        return { key: key, deleted: true };
+      },
+      list: async function(prefix) {
+        var keys = Object.keys(localStorage).filter(function(k) {
+          return !prefix || k.startsWith(prefix);
+        });
+        return { keys: keys };
+      }
+    };
+  </script>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   CONSTANTS
+═══════════════════════════════════════════════════════════════════════════ */
+const MAIN_HABITS = [
+  { id: "sport",     label: "Séance de sport",        emoji: "⚡", color: "#F4C842" },
+  { id: "nutrition", label: "Alimentation respectée", emoji: "🥗", color: "#4ADE80" },
+  { id: "formation", label: "Formation faite",         emoji: "📚", color: "#A78BFA" },
+];
+
+const LEVELS = [
+  { name: "Recrue",   min: 0,    max: 499,      color: "#6B6B8A", icon: "○" },
+  { name: "Soldat",   min: 500,  max: 1499,     color: "#4ADE80", icon: "◆" },
+  { name: "Vétéran",  min: 1500, max: 3999,     color: "#60A5FA", icon: "★" },
+  { name: "Élite",    min: 4000, max: 7999,     color: "#F472B6", icon: "◈" },
+  { name: "Légende",  min: 8000, max: Infinity, color: "#F4C842", icon: "♛" },
+];
+
+const BADGES = [
+  { id: "first_day",    rarity: "common",    emoji: "🌱", name: "Premier pas",    desc: "Premier jour renseigné",               xp: 50  },
+  { id: "streak_7",     rarity: "common",    emoji: "🔥", name: "Semaine de feu", desc: "7 jours parfaits consécutifs",          xp: 100 },
+  { id: "sport_10",     rarity: "common",    emoji: "⚡", name: "En mouvement",   desc: "10 séances de sport",                   xp: 75  },
+  { id: "nutrition_10", rarity: "common",    emoji: "🥗", name: "Discipliné",     desc: "10 jours alimentation respectée",       xp: 75  },
+  { id: "formation_10", rarity: "common",    emoji: "📚", name: "Curieux",        desc: "10 jours de formation",                 xp: 75  },
+  { id: "streak_30",    rarity: "rare",      emoji: "💎", name: "Diamant",        desc: "30 jours parfaits consécutifs",         xp: 500 },
+  { id: "comeback",     rarity: "rare",      emoji: "💪", name: "Comeback",       desc: "3 jours parfaits après 3 jours ratés",  xp: 200 },
+  { id: "full_month",   rarity: "rare",      emoji: "🌕", name: "Mois parfait",   desc: "Un mois entier à 100%",                 xp: 400 },
+  { id: "centurion",    rarity: "rare",      emoji: "🎯", name: "Centurion",      desc: "100 jours renseignés",                  xp: 300 },
+  { id: "sport_50",     rarity: "rare",      emoji: "🏃", name: "Athlète",        desc: "50 séances de sport",                   xp: 250 },
+  { id: "formation_50", rarity: "rare",      emoji: "🧠", name: "Savant",         desc: "50 jours de formation",                 xp: 250 },
+  { id: "streak_100",   rarity: "legendary", emoji: "👑", name: "Légende",        desc: "100 jours parfaits consécutifs",        xp: 2000},
+  { id: "triple_30",    rarity: "legendary", emoji: "🔱", name: "Trident",        desc: "3 habitudes à 90%+ sur 30 jours",       xp: 1500},
+  { id: "year_done",    rarity: "legendary", emoji: "🌟", name: "Étoile filante", desc: "365 jours renseignés dans l'année",     xp: 3000},
+];
+
+const RARITY = {
+  common:    { color: "#C8C8E0", glow: "none",                                     label: "Commun",     stars: 1 },
+  rare:      { color: "#60A5FA", glow: "0 0 24px #60A5FA88",                       label: "Rare",       stars: 2 },
+  legendary: { color: "#F4C842", glow: "0 0 30px #F4C84299, 0 0 60px #F4C84255",  label: "Légendaire", stars: 3 },
+};
+
+const ALL_CHALLENGES = [
+  { id: "c1", label: "5 séances de sport",      xp: 50,  emoji: "⚡", check: w => w.sport >= 5 },
+  { id: "c2", label: "7 séances de sport",      xp: 100, emoji: "⚡", check: w => w.sport >= 7 },
+  { id: "c3", label: "5 jours alim. propre",    xp: 50,  emoji: "🥗", check: w => w.nutrition >= 5 },
+  { id: "c4", label: "7 jours alim. propre",    xp: 100, emoji: "🥗", check: w => w.nutrition >= 7 },
+  { id: "c5", label: "5 jours de formation",    xp: 50,  emoji: "📚", check: w => w.formation >= 5 },
+  { id: "c6", label: "7 jours de formation",    xp: 100, emoji: "📚", check: w => w.formation >= 7 },
+  { id: "c7", label: "3 journées parfaites",    xp: 75,  emoji: "★",  check: w => w.perfect >= 3 },
+  { id: "c8", label: "5 journées parfaites",    xp: 150, emoji: "★",  check: w => w.perfect >= 5 },
+  { id: "c9", label: "7 journées parfaites",    xp: 300, emoji: "★",  check: w => w.perfect >= 7 },
+];
+
+const MONTH_NAMES = ["Janvier","Février","Mars","Avril","Mai","Juin","Juillet","Août","Septembre","Octobre","Novembre","Décembre"];
+const DAY_SHORT   = ["Lun","Mar","Mer","Jeu","Ven","Sam","Dim"];
+const OBJ_COLORS  = ["#60A5FA","#F472B6","#34D399","#FB923C","#E879F9","#22D3EE","#FCD34D","#86EFAC"];
+
+const CONTEXT_MSGS = {
+  legendary: [
+    "Tu es dans la zone des 1%. Chaque jour ici compte double.",
+    "Au-delà des habitudes — c'est qui tu es maintenant.",
+  ],
+  on_fire: [
+    "Le momentum est avec toi. Ne le laisse pas partir.",
+    "Tu n'es plus dans la routine — tu es dans l'identité.",
+    "Série en cours. C'est ici que les autres abandonnent.",
+  ],
+  good: [
+    "Solide. La régularité est ton super-pouvoir.",
+    "Chaque coche est une preuve que tu tiens tes promesses.",
+  ],
+  comeback: [
+    "Tout le monde trébuche. Ce soir, c'est ton moment.",
+    "La chute n'est pas la fin. Le silence, oui.",
+    "Une journée imparfaite n'efface pas une semaine entière.",
+  ],
+  start: [
+    "Chaque habitude est une brique. Tu poses les fondations.",
+    "La première semaine est la plus difficile. Continue.",
+  ],
+  perfect_today: [
+    "Journée parfaite ★ Grave-la dans ta mémoire.",
+    "3/3. Voilà à quoi ressemble ta meilleure version.",
+  ],
+};
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   HELPERS
+═══════════════════════════════════════════════════════════════════════════ */
+function dateToStr(d) {
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+}
+function todayStr() { return dateToStr(new Date()); }
+function isFuture(s) { return s > todayStr(); }
+
+function getDays(year, month) {
+  const first = new Date(year, month, 1);
+  const last  = new Date(year, month+1, 0);
+  const days  = [];
+  let dow = (first.getDay()+6)%7;
+  for (let i = 0; i < dow; i++) days.push(null);
+  for (let d = 1; d <= last.getDate(); d++) days.push(new Date(year, month, d));
+  return days;
+}
+
+function getWeekDates(dateStr) {
+  const d   = new Date(dateStr+"T12:00:00");
+  const dow = (d.getDay()+6)%7;
+  const mon = new Date(d);
+  mon.setDate(mon.getDate()-dow);
+  return Array.from({length:7}, (_,i) => {
+    const day = new Date(mon);
+    day.setDate(day.getDate()+i);
+    return dateToStr(day);
+  });
+}
+
+function getWeekId(dateStr) {
+  const d   = new Date(dateStr+"T12:00:00");
+  const thu = new Date(d);
+  thu.setDate(d.getDate() - (d.getDay()+6)%7 + 3);
+  const yearStart = new Date(thu.getFullYear(), 0, 1);
+  const week = Math.ceil(((thu-yearStart)/86400000+1)/7);
+  return `${thu.getFullYear()}-W${String(week).padStart(2,"0")}`;
+}
+
+function seededInt(seed, max) {
+  let h = seed;
+  h = ((h >> 16) ^ h) * 0x45d9f3b;
+  h = ((h >> 16) ^ h) * 0x45d9f3b;
+  h = (h >> 16) ^ h;
+  return Math.abs(h) % max;
+}
+
+function pickChallenges(weekId) {
+  let seed = 0;
+  for (let i = 0; i < weekId.length; i++) seed = seed * 31 + weekId.charCodeAt(i);
+  const indices = new Set();
+  let s = seed;
+  while (indices.size < 3) { indices.add(seededInt(s++, ALL_CHALLENGES.length)); }
+  return [...indices].map(i => ALL_CHALLENGES[i]);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   BADGE CHECKER (pure, no hooks)
+═══════════════════════════════════════════════════════════════════════════ */
+function computeUnlockedBadges(data) {
+  const today   = todayStr();
+  const unlocked = new Set();
+  const sorted  = Object.keys(data).filter(ds => ds <= today).sort();
+
+  let total=0, sportOk=0, nutritionOk=0, formationOk=0;
+  let maxStreak=0, tmpStreak=0;
+  let consecBad=0, consecGood=0, foundComeback=false;
+
+  sorted.forEach(ds => {
+    const d = data[ds] || {};
+    const hasAny = MAIN_HABITS.some(h => d[h.id]===true||d[h.id]===false);
+    if (!hasAny) return;
+    total++;
+    if (d.sport===true) sportOk++;
+    if (d.nutrition===true) nutritionOk++;
+    if (d.formation===true) formationOk++;
+    const s = MAIN_HABITS.filter(h => d[h.id]===true).length;
+    const perfect = s === MAIN_HABITS.length;
+    if (perfect) { tmpStreak++; maxStreak = Math.max(maxStreak,tmpStreak); consecGood++; consecBad=0; if(consecGood>=3 && consecBad===0){} }
+    else { if(consecBad===0) consecGood=0; consecBad++; tmpStreak=0; }
+    if (consecBad>=3) consecGood=0;
+    if (!perfect) { if (consecBad >= 3 && consecGood >= 3) foundComeback = true; }
+  });
+
+  // Comeback: scan properly
+  let bad2=0, good2=0;
+  sorted.forEach(ds => {
+    const d = data[ds] || {};
+    const hasAny = MAIN_HABITS.some(h => d[h.id]===true||d[h.id]===false);
+    if (!hasAny) return;
+    const s = MAIN_HABITS.filter(h => d[h.id]===true).length;
+    const perfect = s === MAIN_HABITS.length;
+    if (!perfect) { bad2++; good2=0; }
+    else { if(bad2>=3) good2++; else { bad2=0; good2=0; } }
+    if (good2>=3) foundComeback=true;
+  });
+
+  // Full month
+  const yr = new Date().getFullYear();
+  outer: for (let m=0; m<12; m++) {
+    const last = new Date(yr,m+1,0).getDate();
+    let any=false;
+    for (let dd=1; dd<=last; dd++) {
+      const ds = `${yr}-${String(m+1).padStart(2,"0")}-${String(dd).padStart(2,"0")}`;
+      if (ds>today) { continue outer; }
+      any=true;
+      const d = data[ds]||{};
+      if (MAIN_HABITS.filter(h=>d[h.id]===true).length < MAIN_HABITS.length) continue outer;
+    }
+    if (any) { unlocked.add("full_month"); break; }
+  }
+
+  // Triple 30
+  const last30 = sorted.slice(-30);
+  if (last30.length===30) {
+    const cnt = {sport:0,nutrition:0,formation:0};
+    last30.forEach(ds => { const d=data[ds]||{}; MAIN_HABITS.forEach(h=>{ if(d[h.id]===true) cnt[h.id]++; }); });
+    if (MAIN_HABITS.every(h=>cnt[h.id]>=27)) unlocked.add("triple_30");
+  }
+
+  if (total>=1)     unlocked.add("first_day");
+  if (maxStreak>=7) unlocked.add("streak_7");
+  if (maxStreak>=30) unlocked.add("streak_30");
+  if (maxStreak>=100) unlocked.add("streak_100");
+  if (sportOk>=10)    unlocked.add("sport_10");
+  if (nutritionOk>=10) unlocked.add("nutrition_10");
+  if (formationOk>=10) unlocked.add("formation_10");
+  if (sportOk>=50)    unlocked.add("sport_50");
+  if (formationOk>=50) unlocked.add("formation_50");
+  if (total>=100)   unlocked.add("centurion");
+  if (total>=365)   unlocked.add("year_done");
+  if (foundComeback) unlocked.add("comeback");
+
+  return [...unlocked];
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   APP
+═══════════════════════════════════════════════════════════════════════════ */
+function App() {
+  const [view,     setView]     = useState("month");
+  const [navDate,  setNavDate]  = useState(new Date());
+  const [selected, setSelected] = useState(null);
+  const [data,     setData]     = useState({});
+  const [objectives, setObjectives] = useState([]);
+  const [gameState,  setGameState]  = useState({ badgesUnlocked: [], popupQueue: [] });
+  const [loaded,   setLoaded]   = useState(false);
+  const [popupBadge, setPopupBadge] = useState(null);
+  const popupTimer = useRef(null);
+
+  // Form
+  const [showAdd,     setShowAdd]     = useState(false);
+  const [newName,     setNewName]     = useState("");
+  const [newColor,    setNewColor]    = useState(OBJ_COLORS[0]);
+  const [newStart,    setNewStart]    = useState(todayStr());
+  const [hasEnd,      setHasEnd]      = useState(false);
+  const [newEnd,      setNewEnd]      = useState("");
+  const [newFreq,     setNewFreq]     = useState("daily");
+  const [newTarget,   setNewTarget]   = useState(3);
+
+  /* ── Storage ──────────────────────────────────────────────────────────── */
+  useEffect(() => {
+    (async () => {
+      try { const r = await window.storage.get("mm-data"); if(r) setData(JSON.parse(r.value)); } catch(e){}
+      try { const r = await window.storage.get("mm-objs"); if(r) setObjectives(JSON.parse(r.value)); } catch(e){}
+      try { const r = await window.storage.get("mm-game"); if(r) setGameState(JSON.parse(r.value)); } catch(e){}
+      setLoaded(true);
+    })();
+  }, []);
+  useEffect(() => { if(loaded) window.storage.set("mm-data",JSON.stringify(data)).catch(()=>{}); }, [data,loaded]);
+  useEffect(() => { if(loaded) window.storage.set("mm-objs",JSON.stringify(objectives)).catch(()=>{}); }, [objectives,loaded]);
+  useEffect(() => { if(loaded) window.storage.set("mm-game",JSON.stringify(gameState)).catch(()=>{}); }, [gameState,loaded]);
+
+  /* ── Badge detection ──────────────────────────────────────────────────── */
+  useEffect(() => {
+    if (!loaded) return;
+    const should  = computeUnlockedBadges(data);
+    const known   = new Set((gameState.badgesUnlocked||[]).map(b=>b.id));
+    const newIds  = should.filter(id => !known.has(id));
+    if (newIds.length===0) return;
+    const newEntries = newIds.map(id => ({id, unlockedAt:todayStr()}));
+    setGameState(p => ({...p, badgesUnlocked:[...(p.badgesUnlocked||[]),...newEntries]}));
+    // Show popup for first new badge
+    const badge = BADGES.find(b=>b.id===newIds[0]);
+    if (badge) {
+      clearTimeout(popupTimer.current);
+      setPopupBadge(badge);
+      popupTimer.current = setTimeout(() => setPopupBadge(null), 4000);
+    }
+  }, [data, loaded]);
+
+  /* ── Data helpers ─────────────────────────────────────────────────────── */
+  function setHabit(ds, hid, val) {
+    setData(p => ({...p, [ds]:{...(p[ds]||{}), [hid]:val}}));
+  }
+  function setSecondary(ds, oid, val) {
+    setData(p => {
+      const d = p[ds]||{};
+      return {...p, [ds]:{...d, secondary:{...(d.secondary||{}), [oid]:val}}};
+    });
+  }
+
+  function score(ds) {
+    const d = data[ds]||{};
+    return MAIN_HABITS.filter(h=>d[h.id]===true).length;
+  }
+  function filled(ds) {
+    const d = data[ds]||{};
+    return MAIN_HABITS.some(h=>d[h.id]===true||d[h.id]===false);
+  }
+  function activeObjs(ds) {
+    return objectives.filter(o=>o.startDate<=ds && (!o.endDate||o.endDate>=ds));
+  }
+  function weeklyProgress(oid, ds) {
+    return getWeekDates(ds).filter(d=>(data[d]?.secondary?.[oid])===true).length;
+  }
+
+  /* ── XP & Levels ─────────────────────────────────────────────────────── */
+  function computeXP() {
+    let xp = 0;
+    Object.entries(data).forEach(([ds,d]) => {
+      if (ds>todayStr()) return;
+      let day=0, done=0;
+      MAIN_HABITS.forEach(h => { if(d[h.id]===true){day+=10;done++;} });
+      if (done===MAIN_HABITS.length) day+=20;
+      Object.values(d.secondary||{}).forEach(v=>{ if(v===true) day+=5; });
+      xp+=day;
+    });
+    (gameState.badgesUnlocked||[]).forEach(bu=>{
+      const b=BADGES.find(b=>b.id===bu.id);
+      if(b) xp+=b.xp;
+    });
+    return xp;
+  }
+  function getLevel(xp) {
+    for (let i=LEVELS.length-1;i>=0;i--) {
+      if (xp>=LEVELS[i].min) return {...LEVELS[i], index:i};
+    }
+    return {...LEVELS[0], index:0};
+  }
+
+  /* ── Streak & Stats ───────────────────────────────────────────────────── */
+  function currentStreak() {
+    const t = todayStr();
+    let start = new Date();
+    if (score(t)<MAIN_HABITS.length||!filled(t)) start.setDate(start.getDate()-1);
+    let s=0;
+    while (true) {
+      const str = dateToStr(start);
+      if (str<`${new Date().getFullYear()}-01-01`) break;
+      if (score(str)===MAIN_HABITS.length&&filled(str)){s++;start.setDate(start.getDate()-1);}
+      else break;
+    }
+    return s;
+  }
+  function bestStreak() {
+    let best=0,cur=0;
+    const d=new Date(new Date().getFullYear(),0,1);
+    while (dateToStr(d)<=todayStr()) {
+      const s=dateToStr(new Date(d));
+      if(score(s)===MAIN_HABITS.length&&filled(s)){cur++;best=Math.max(best,cur);}else cur=0;
+      d.setDate(d.getDate()+1);
+    }
+    return best;
+  }
+  function habitStats(year) {
+    const st={};
+    MAIN_HABITS.forEach(h=>{st[h.id]={ok:0,ko:0,total:0};});
+    Object.entries(data).forEach(([ds,d])=>{
+      if(!ds.startsWith(String(year))||ds>todayStr()) return;
+      MAIN_HABITS.forEach(h=>{
+        if(d[h.id]===true){st[h.id].ok++;st[h.id].total++;}
+        if(d[h.id]===false){st[h.id].ko++;st[h.id].total++;}
+      });
+    });
+    return st;
+  }
+  function monthlyStats(year) {
+    return Array.from({length:12},(_,m)=>{
+      let ok=0,total=0;
+      Object.entries(data).forEach(([ds,d])=>{
+        if(!ds.startsWith(`${year}-${String(m+1).padStart(2,"0")}`)||ds>todayStr()) return;
+        MAIN_HABITS.forEach(h=>{if(d[h.id]===true||d[h.id]===false){total++;if(d[h.id]===true)ok++;}});
+      });
+      return {month:m,ok,total};
+    });
+  }
+  function getWeekStats(weekStart) {
+    return getWeekDates(weekStart).reduce((a,ds)=>{
+      const d=data[ds]||{};
+      if(d.sport===true) a.sport++;
+      if(d.sport===false) a.sportFail++;
+      if(d.nutrition===true) a.nutrition++;
+      if(d.formation===true) a.formation++;
+      if(MAIN_HABITS.filter(h=>d[h.id]===true).length===MAIN_HABITS.length) a.perfect++;
+      return a;
+    },{sport:0,nutrition:0,formation:0,perfect:0,sportFail:0});
+  }
+  function dailyObjStats(obj,year) {
+    let ok=0,total=0;
+    Object.entries(data).forEach(([ds,d])=>{
+      if(!ds.startsWith(String(year))||ds>todayStr()) return;
+      if(ds<obj.startDate||(obj.endDate&&ds>obj.endDate)) return;
+      const v=(d.secondary||{})[obj.id];
+      if(v===true||v===false){total++;if(v===true)ok++;}
+    });
+    return {ok,total};
+  }
+  function weeklyObjStats(obj,year) {
+    const today=todayStr();
+    const jan1=new Date(year,0,1);
+    const dow=(jan1.getDay()+6)%7;
+    const mon=new Date(year,0,1-dow);
+    let success=0,total=0;
+    while(true) {
+      const ws=dateToStr(new Date(mon));
+      const we_d=new Date(mon); we_d.setDate(we_d.getDate()+6);
+      const we=dateToStr(we_d);
+      mon.setDate(mon.getDate()+7);
+      if(ws>`${year}-12-31`) break;
+      if(we<obj.startDate||(obj.endDate&&ws>obj.endDate)||ws>today) continue;
+      total++;
+      let done=0;
+      getWeekDates(ws).forEach(ds=>{
+        if(ds>today||ds<obj.startDate||(obj.endDate&&ds>obj.endDate)) return;
+        if((data[ds]?.secondary?.[obj.id])===true) done++;
+      });
+      if(done>=obj.weeklyTarget) success++;
+    }
+    return {success,total};
+  }
+
+  /* ── Contextual message ───────────────────────────────────────────────── */
+  function getContextMessage(ds) {
+    if (ds!==todayStr()) return null;
+    const st=currentStreak();
+    const sc=score(ds);
+    const fi=filled(ds);
+    const pick=(arr) => arr[Math.floor(Date.now()/86400000)%arr.length];
+    if (fi&&sc===MAIN_HABITS.length) return pick(CONTEXT_MSGS.perfect_today);
+    if (st>=30) return pick(CONTEXT_MSGS.legendary);
+    if (st>=7)  return pick(CONTEXT_MSGS.on_fire);
+    // check if yesterday was bad
+    const yest=new Date(); yest.setDate(yest.getDate()-1);
+    const ys=dateToStr(yest);
+    if (filled(ys)&&score(ys)<MAIN_HABITS.length) return pick(CONTEXT_MSGS.comeback);
+    if (!fi&&st===0) return pick(CONTEXT_MSGS.start);
+    if (st>=3) return pick(CONTEXT_MSGS.good);
+    return null;
+  }
+
+  /* ── Styles ───────────────────────────────────────────────────────────── */
+  const scoreColor=(s)=>{if(s===3)return"#F4C842";if(s===2)return"#A0551E";if(s===1)return"#6B3A1F";return"#2D1515";};
+  const card={background:"#13131A",borderRadius:12,padding:20};
+  const navBtn={background:"#1A1A24",border:"1px solid #252535",color:"#C8C8E0",borderRadius:8,width:36,height:36,cursor:"pointer",fontSize:20,display:"flex",alignItems:"center",justifyContent:"center",lineHeight:1};
+  const tabBtn=(a)=>({background:"none",border:"none",cursor:"pointer",padding:"10px 18px",fontFamily:'"DM Mono",monospace',fontSize:11,letterSpacing:1,color:a?"#F4C842":"#6B6B8A",borderBottom:`2px solid ${a?"#F4C842":"transparent"}`,transition:"all 0.2s"});
+  const triBtn=(a,bg)=>({width:32,height:32,borderRadius:8,border:"none",cursor:"pointer",background:a?bg:"#252535",color:a?"#000":"#6B6B8A",fontSize:13,fontWeight:600,transition:"all 0.1s"});
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     BADGE POPUP
+  ═══════════════════════════════════════════════════════════════════════ */
+  function BadgePopup({badge}) {
+    const r   = RARITY[badge.rarity];
+    const isLeg = badge.rarity==="legendary";
+    const confetti = isLeg ? Array.from({length:24},(_,i)=>({
+      left:  `${5+Math.abs(Math.sin(i*37)*90)}%`,
+      top:   `${5+Math.abs(Math.cos(i*53)*90)}%`,
+      color: ["#F4C842","#F472B6","#60A5FA","#4ADE80","#FB923C"][i%5],
+      delay: `${(i*0.08).toFixed(2)}s`,
+      size:  4+Math.abs(Math.sin(i*17)*8),
+    })) : [];
+
+    return (
+      <div style={{position:"fixed",inset:0,zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",background:"rgba(0,0,0,0.75)",backdropFilter:"blur(4px)",animation:"fadeIn .3s ease"}}>
+        {isLeg && confetti.map((c,i)=>(
+          <div key={i} style={{position:"absolute",left:c.left,top:c.top,width:c.size,height:c.size,borderRadius:"50%",background:c.color,animation:`confettiDrop 2s ${c.delay} ease-out forwards`,opacity:0}} />
+        ))}
+        <div style={{background:"#13131A",border:`2px solid ${r.color}`,borderRadius:20,padding:"36px 40px",textAlign:"center",animation:"popIn .4s cubic-bezier(0.175,0.885,0.32,1.275)",boxShadow:r.glow,maxWidth:320,position:"relative"}}>
+          <div style={{fontSize:10,fontFamily:'"DM Mono",monospace',letterSpacing:2,color:r.color,textTransform:"uppercase",marginBottom:8}}>{r.label}</div>
+          <div style={{fontSize:64,lineHeight:1.1,marginBottom:12,filter:isLeg?"drop-shadow(0 0 16px #F4C842)":"none",animation:isLeg?"pulseBig 1.5s ease-in-out infinite":"pulse 2s ease-in-out infinite"}}>{badge.emoji}</div>
+          <div style={{fontFamily:'"Cormorant Garamond",serif',fontSize:28,color:"#E8E8F0",fontWeight:600,marginBottom:6}}>{badge.name}</div>
+          <div style={{fontFamily:'"DM Mono",monospace',fontSize:11,color:"#6B6B8A",marginBottom:16}}>{badge.desc}</div>
+          <div style={{fontFamily:'"DM Mono",monospace',fontSize:12,color:r.color,background:r.color+"22",padding:"6px 16px",borderRadius:20,display:"inline-block"}}>+{badge.xp} XP</div>
+          <button onClick={()=>setPopupBadge(null)} style={{position:"absolute",top:12,right:16,background:"none",border:"none",color:"#6B6B8A",cursor:"pointer",fontSize:20}}>×</button>
+        </div>
+      </div>
+    );
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     MOMENTUM BAR
+  ═══════════════════════════════════════════════════════════════════════ */
+  function MomentumBar() {
+    const dots = Array.from({length:14},(_,i)=>{
+      const d=new Date(); d.setDate(d.getDate()-(13-i));
+      const ds=dateToStr(d);
+      const s=score(ds);
+      const f=filled(ds);
+      const future=isFuture(ds);
+      let bg="#16161F";
+      if(!future&&f) bg=scoreColor(s);
+      if(!future&&!f) bg="#1A1A24";
+      return {ds,bg,s,f,future,isToday:ds===todayStr()};
+    });
+    const recentScore = dots.filter(d=>!d.future&&d.f).reduce((a,d)=>a+d.s,0);
+    const recentTotal = dots.filter(d=>!d.future&&d.f).length*MAIN_HABITS.length;
+    const temp = recentTotal>0 ? recentScore/recentTotal : 0;
+    const tempColor = temp>=0.85?"#F4C842":temp>=0.6?"#A0551E":temp>=0.35?"#6B3A1F":"#F87171";
+    const tempLabel = temp>=0.85?"🔥 En feu":temp>=0.6?"💪 Solide":temp>=0.35?"📈 En progression":"❄️ Froid";
+    return (
+      <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:20,padding:"12px 16px",background:"#13131A",borderRadius:10}}>
+        <div style={{flex:1}}>
+          <div style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#3A3A55",letterSpacing:1.5,textTransform:"uppercase",marginBottom:6}}>14 derniers jours</div>
+          <div style={{display:"flex",gap:3,alignItems:"center"}}>
+            {dots.map((d,i)=>(
+              <div key={i} title={d.ds} style={{flex:1,height:18,borderRadius:3,background:d.bg,border:d.isToday?`1px solid #F4C842`:"1px solid transparent",opacity:d.future?.3:1,transition:"all 0.2s"}} />
+            ))}
+          </div>
+        </div>
+        <div style={{textAlign:"right",flexShrink:0}}>
+          <div style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:tempColor,fontWeight:600}}>{tempLabel}</div>
+          <div style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#3A3A55",marginTop:2}}>{Math.round(temp*100)}% sur 14j</div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     DAY PANEL
+  ═══════════════════════════════════════════════════════════════════════ */
+  function DayPanel({dateStr}) {
+    const d      = data[dateStr]||{};
+    const date   = new Date(dateStr+"T12:00:00");
+    const future = isFuture(dateStr);
+    const objs   = activeObjs(dateStr);
+    const msg    = getContextMessage(dateStr);
+    const sc     = score(dateStr);
+
+    return (
+      <div style={{...card,border:"1px solid #252535",marginTop:16,animation:"slideUp .2s ease"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:16}}>
+          <div>
+            <div style={{fontFamily:'"Cormorant Garamond",serif',fontSize:22,color:"#E8E8F0",fontWeight:600,textTransform:"capitalize"}}>
+              {date.toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}
+            </div>
+            {!future&&filled(dateStr)&&(
+              <div style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:sc===3?"#F4C842":sc>=2?"#A0551E":"#6B6B8A",marginTop:3}}>
+                {sc}/3 habitudes {sc===3?"★ Parfait !":""}
+              </div>
+            )}
+          </div>
+          <button onClick={()=>setSelected(null)} style={{background:"none",border:"none",color:"#6B6B8A",cursor:"pointer",fontSize:22,padding:4}}>×</button>
+        </div>
+
+        {msg&&(
+          <div style={{fontFamily:'"Cormorant Garamond",serif',fontSize:15,color:"#A0A0C0",fontStyle:"italic",marginBottom:16,padding:"10px 14px",background:"#0A0A0F",borderRadius:8,borderLeft:"2px solid #6366F1"}}>
+            "{msg}"
+          </div>
+        )}
+
+        <div style={{display:"flex",flexDirection:"column",gap:7}}>
+          {MAIN_HABITS.map(h=>{
+            const val=d[h.id];
+            return (
+              <div key={h.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"12px 16px",background:"#0A0A0F",borderRadius:10,border:`1px solid ${val===true?h.color+"44":val===false?"#F8717144":"#1A1A24"}`,transition:"all 0.15s"}}>
+                <div style={{display:"flex",alignItems:"center",gap:10}}>
+                  <span style={{fontSize:18}}>{h.emoji}</span>
+                  <span style={{fontFamily:'"DM Mono",monospace',fontSize:12,color:"#C8C8E0"}}>{h.label}</span>
+                </div>
+                {!future?(
+                  <div style={{display:"flex",gap:5}}>
+                    <button style={triBtn(val===true, h.color)}   onClick={()=>setHabit(dateStr,h.id,val===true?null:true)}>✓</button>
+                    <button style={triBtn(val===null||val===undefined,"#3A3A55")} onClick={()=>setHabit(dateStr,h.id,null)}>—</button>
+                    <button style={triBtn(val===false,"#F87171")} onClick={()=>setHabit(dateStr,h.id,val===false?null:false)}>✕</button>
+                  </div>
+                ):(
+                  <span style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#3A3A55"}}>à venir</span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {objs.length>0&&(
+          <div style={{marginTop:14}}>
+            <div style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#3A3A55",letterSpacing:1.5,textTransform:"uppercase",marginBottom:10}}>Objectifs secondaires</div>
+            {objs.map(obj=>{
+              const val=(d.secondary||{})[obj.id];
+              const isW=obj.frequency==="weekly";
+              const prog=isW?weeklyProgress(obj.id,dateStr):null;
+              return (
+                <div key={obj.id} style={{padding:"10px 14px",background:"#0A0A0F",borderRadius:10,marginBottom:6,border:`1px solid ${val===true?obj.color+"44":val===false?"#F8717133":"#1A1A24"}`}}>
+                  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+                    <div style={{display:"flex",alignItems:"center",gap:8}}>
+                      <span style={{width:8,height:8,borderRadius:"50%",background:obj.color,display:"inline-block",flexShrink:0}}/>
+                      <span style={{fontFamily:'"DM Mono",monospace',fontSize:12,color:"#C8C8E0"}}>{obj.name}</span>
+                    </div>
+                    {!future&&(
+                      <div style={{display:"flex",gap:5}}>
+                        <button style={{...triBtn(val===true,obj.color),width:28,height:28,borderRadius:6,fontSize:12}} onClick={()=>setSecondary(dateStr,obj.id,val===true?null:true)}>✓</button>
+                        <button style={{...triBtn(val===null||val===undefined,"#3A3A55"),width:28,height:28,borderRadius:6,fontSize:12}} onClick={()=>setSecondary(dateStr,obj.id,null)}>—</button>
+                        <button style={{...triBtn(val===false,"#F87171"),width:28,height:28,borderRadius:6,fontSize:12}} onClick={()=>setSecondary(dateStr,obj.id,val===false?null:false)}>✕</button>
+                      </div>
+                    )}
+                  </div>
+                  {isW&&!future&&(
+                    <div style={{marginTop:8,display:"flex",alignItems:"center",gap:8}}>
+                      <div style={{flex:1,height:4,background:"#252535",borderRadius:2,overflow:"hidden"}}>
+                        <div style={{height:"100%",width:`${Math.min(prog/obj.weeklyTarget,1)*100}%`,background:prog>=obj.weeklyTarget?obj.color:"#6B6B8A",borderRadius:2,transition:"width 0.3s"}}/>
+                      </div>
+                      <span style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:prog>=obj.weeklyTarget?obj.color:"#6B6B8A",flexShrink:0}}>{prog}/{obj.weeklyTarget} cette sem.</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     MONTH VIEW
+  ═══════════════════════════════════════════════════════════════════════ */
+  function MonthView() {
+    const y=navDate.getFullYear(),m=navDate.getMonth();
+    const days=getDays(y,m);
+    const t=todayStr();
+    return (
+      <div>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:20}}>
+          <button style={navBtn} onClick={()=>setNavDate(new Date(y,m-1,1))}>‹</button>
+          <h2 style={{fontFamily:'"Cormorant Garamond",serif',fontSize:28,color:"#E8E8F0",margin:0,fontWeight:600,textAlign:"center"}}>
+            {MONTH_NAMES[m]}<br/><span style={{fontSize:15,color:"#6B6B8A",fontFamily:'"DM Mono",monospace',fontWeight:400}}>{y}</span>
+          </h2>
+          <button style={navBtn} onClick={()=>setNavDate(new Date(y,m+1,1))}>›</button>
+        </div>
+
+        <MomentumBar/>
+
+        <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3,marginBottom:4}}>
+          {DAY_SHORT.map(d=>(
+            <div key={d} style={{textAlign:"center",fontSize:10,color:"#3A3A55",fontFamily:'"DM Mono",monospace',padding:"4px 0"}}>{d}</div>
+          ))}
+        </div>
+
+        <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3}}>
+          {days.map((date,i)=>{
+            if(!date) return <div key={i}/>;
+            const ds=dateToStr(date),future=isFuture(ds),isToday=ds===t,sel=selected===ds;
+            const d=data[ds]||{},s=score(ds),f=filled(ds);
+            return (
+              <div key={i} onClick={()=>!future&&setSelected(sel?null:ds)} style={{
+                background:sel?"#1E1E30":isToday?"#1A1A2E":"#13131A",
+                border:`1px solid ${sel?"#6366F1":isToday?"#F4C84266":"#1E1E2E"}`,
+                borderRadius:8,padding:"6px 4px 8px",cursor:future?"default":"pointer",
+                opacity:future?.3:1,minHeight:68,display:"flex",flexDirection:"column",gap:4,transition:"all 0.15s ease",
+              }}>
+                <div style={{fontSize:11,fontFamily:'"DM Mono",monospace',color:isToday?"#F4C842":"#6B6B8A",textAlign:"right",paddingRight:2,fontWeight:isToday?"600":"400"}}>{date.getDate()}</div>
+                <div style={{display:"flex",flexWrap:"wrap",gap:2,justifyContent:"center"}}>
+                  {MAIN_HABITS.map(h=>{
+                    const val=d[h.id];
+                    return <span key={h.id} style={{width:7,height:7,borderRadius:"50%",background:val===true?h.color:val===false?"#F87171":"#252535",display:"inline-block"}}/>;
+                  })}
+                </div>
+                {!future&&f&&s===MAIN_HABITS.length&&<div style={{textAlign:"center",fontSize:9,color:"#F4C842",lineHeight:1}}>★</div>}
+              </div>
+            );
+          })}
+        </div>
+
+        <div style={{display:"flex",gap:12,marginTop:14,flexWrap:"wrap"}}>
+          {MAIN_HABITS.map(h=>(
+            <div key={h.id} style={{display:"flex",alignItems:"center",gap:5}}>
+              <span style={{width:7,height:7,borderRadius:"50%",background:h.color,display:"inline-block"}}/>
+              <span style={{fontSize:10,color:"#6B6B8A",fontFamily:'"DM Mono",monospace'}}>{h.label.split(" ")[0]}</span>
+            </div>
+          ))}
+          <div style={{display:"flex",alignItems:"center",gap:5}}>
+            <span style={{width:7,height:7,borderRadius:"50%",background:"#F87171",display:"inline-block"}}/>
+            <span style={{fontSize:10,color:"#6B6B8A",fontFamily:'"DM Mono",monospace'}}>Raté</span>
+          </div>
+        </div>
+        {selected&&<DayPanel dateStr={selected}/>}
+      </div>
+    );
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     YEAR VIEW
+  ═══════════════════════════════════════════════════════════════════════ */
+  function YearView() {
+    const y=navDate.getFullYear();
+    function getYearWeeks(yr) {
+      const jan1=new Date(yr,0,1);
+      const dow=(jan1.getDay()+6)%7;
+      const mon=new Date(yr,0,1-dow);
+      const weeks=[];
+      while(true) {
+        const week=Array.from({length:7},(_,i)=>{const d=new Date(mon);d.setDate(d.getDate()+i);return d;});
+        weeks.push(week);
+        mon.setDate(mon.getDate()+7);
+        if(mon.getFullYear()>yr) break;
+      }
+      return weeks;
+    }
+    const yearWeeks=getYearWeeks(y);
+    const activeYearObjs=objectives.filter(obj=>{
+      const end=obj.endDate||`${y}-12-31`;
+      return obj.startDate<=`${y}-12-31`&&end>=`${y}-01-01`;
+    });
+
+    return (
+      <div>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:24}}>
+          <button style={navBtn} onClick={()=>setNavDate(new Date(navDate.getFullYear()-1,0,1))}>‹</button>
+          <h2 style={{fontFamily:'"Cormorant Garamond",serif',fontSize:30,color:"#E8E8F0",margin:0,fontWeight:600}}>{y}</h2>
+          <button style={navBtn} onClick={()=>setNavDate(new Date(navDate.getFullYear()+1,0,1))}>›</button>
+        </div>
+
+        <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:12}}>
+          {MONTH_NAMES.map((name,m)=>{
+            const days=getDays(y,m);
+            return (
+              <div key={m} style={{...card,padding:10}}>
+                <div style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#6B6B8A",textAlign:"center",marginBottom:6,letterSpacing:1}}>{name.toUpperCase().slice(0,3)}</div>
+                <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:2}}>
+                  {DAY_SHORT.map(d=><div key={d} style={{fontSize:7,color:"#252535",textAlign:"center",fontFamily:'"DM Mono",monospace'}}>{d[0]}</div>)}
+                  {days.map((date,i)=>{
+                    if(!date) return <div key={i}/>;
+                    const ds=dateToStr(date),future=isFuture(ds);
+                    const s=score(ds),f=filled(ds);
+                    const bg=future?"#0A0A0F":f?scoreColor(s):"#16161F";
+                    const isToday=ds===todayStr();
+                    return (
+                      <div key={i} title={`${date.getDate()}/${m+1} — ${s}/3`}
+                        onClick={()=>{if(!future){setSelected(ds);setView("month");setNavDate(new Date(y,m,1));}}}
+                        style={{width:"100%",aspectRatio:"1",borderRadius:2,background:bg,cursor:future?"default":"pointer",opacity:future?.25:1,border:`1px solid ${isToday?"#F4C842":"transparent"}`,transition:"all 0.1s"}}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div style={{display:"flex",gap:14,marginTop:14,justifyContent:"center",flexWrap:"wrap"}}>
+          {[{c:"#F4C842",l:"3/3"},{c:"#A0551E",l:"2/3"},{c:"#6B3A1F",l:"1/3"},{c:"#2D1515",l:"0/3"},{c:"#16161F",l:"Non renseigné"}].map(({c,l})=>(
+            <div key={l} style={{display:"flex",alignItems:"center",gap:5}}>
+              <div style={{width:10,height:10,borderRadius:2,background:c,flexShrink:0}}/>
+              <span style={{fontSize:10,color:"#6B6B8A",fontFamily:'"DM Mono",monospace'}}>{l}</span>
+            </div>
+          ))}
+        </div>
+
+        {activeYearObjs.length>0&&(
+          <div style={{...card,marginTop:20}}>
+            <div style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#3A3A55",letterSpacing:1.5,textTransform:"uppercase",marginBottom:20}}>Objectifs secondaires — {y}</div>
+            {activeYearObjs.map(obj=>{
+              const isW=obj.frequency==="weekly";
+              const today=todayStr();
+              const weekTargetMet={};
+              if(isW) {
+                yearWeeks.forEach(week=>{
+                  const ws=dateToStr(week[0]),we=dateToStr(week[6]);
+                  if(we<obj.startDate||(obj.endDate&&ws>obj.endDate)||ws>today) return;
+                  let done=0;
+                  week.forEach(date=>{
+                    const ds=dateToStr(date);
+                    if(ds<obj.startDate||(obj.endDate&&ds>obj.endDate)||ds>today) return;
+                    if((data[ds]?.secondary?.[obj.id])===true) done++;
+                  });
+                  week.forEach(date=>{ weekTargetMet[dateToStr(date)]=done>=obj.weeklyTarget; });
+                });
+              }
+              let statLabel="";
+              if(isW){const{success:sw,total:tw}=weeklyObjStats(obj,y);const r=tw>0?Math.round(sw/tw*100):0;statLabel=`${r}% · ${sw}/${tw} sem.`;}
+              else{const{ok,total}=dailyObjStats(obj,y);const r=total>0?Math.round(ok/total*100):0;statLabel=`${r}% · ${ok}/${total} j.`;}
+              return (
+                <div key={obj.id} style={{marginBottom:20}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+                    <div style={{display:"flex",alignItems:"center",gap:8}}>
+                      <span style={{width:10,height:10,borderRadius:"50%",background:obj.color,display:"inline-block",flexShrink:0}}/>
+                      <span style={{fontFamily:'"DM Mono",monospace',fontSize:12,color:"#C8C8E0"}}>{obj.name}</span>
+                      <span style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:obj.color,background:obj.color+"22",padding:"2px 7px",borderRadius:4}}>{isW?`${obj.weeklyTarget}×/sem`:"quotidien"}</span>
+                    </div>
+                    <span style={{fontFamily:'"DM Mono",monospace',fontSize:11,color:obj.color}}>{statLabel}</span>
+                  </div>
+                  <div style={{display:"flex",gap:2,overflowX:"auto",paddingBottom:4}}>
+                    <div style={{display:"flex",flexDirection:"column",gap:2,marginRight:2}}>
+                      {DAY_SHORT.map(d=><div key={d} style={{width:20,height:9,fontSize:7,color:"#252535",fontFamily:'"DM Mono",monospace',display:"flex",alignItems:"center"}}>{d[0]}</div>)}
+                    </div>
+                    {yearWeeks.map((week,wi)=>{
+                      const firstInYear=week.find(d=>d.getFullYear()===y);
+                      const showM=wi===0||(firstInYear&&firstInYear.getDate()<=7);
+                      const mLabel=showM&&firstInYear?MONTH_NAMES[firstInYear.getMonth()].slice(0,3):"";
+                      return (
+                        <div key={wi} style={{display:"flex",flexDirection:"column",gap:2}}>
+                          <div style={{height:12,fontFamily:'"DM Mono",monospace',fontSize:7,color:"#3A3A55",textAlign:"center",lineHeight:"12px"}}>{mLabel}</div>
+                          {week.map((date,di)=>{
+                            const ds=dateToStr(date),inYear=date.getFullYear()===y;
+                            const inP=inYear&&ds>=obj.startDate&&(!obj.endDate||ds<=obj.endDate);
+                            const future=isFuture(ds);
+                            const val=inP&&!future?(data[ds]?.secondary?.[obj.id]):undefined;
+                            let bg="transparent";
+                            if(!inYear) bg="transparent";
+                            else if(!inP) bg="#0D0D14";
+                            else if(future) bg="#16161F";
+                            else if(isW) bg=weekTargetMet[ds]?obj.color:val===true?obj.color+"88":"#16161F";
+                            else bg=val===true?obj.color:val===false?"#2D1515":"#16161F";
+                            return (
+                              <div key={di} title={inYear&&inP?`${date.getDate()}/${date.getMonth()+1}`:""}
+                                onClick={()=>{if(inP&&!future){setSelected(ds);setView("month");setNavDate(new Date(y,date.getMonth(),1));}}}
+                                style={{width:9,height:9,borderRadius:2,background:bg,flexShrink:0,cursor:inP&&!future?"pointer":"default",border:ds===todayStr()?`1px solid ${obj.color}`:"1px solid transparent"}}
+                              />
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     STATS VIEW  (Bilan + Badges + Défis)
+  ═══════════════════════════════════════════════════════════════════════ */
+  function StatsView() {
+    const y=new Date().getFullYear();
+    const hs=habitStats(y);
+    const ms=monthlyStats(y);
+    const st=currentStreak();
+    const bs=bestStreak();
+    const xp=computeXP();
+    const lv=getLevel(xp);
+    const nextLv=LEVELS[Math.min(lv.index+1,LEVELS.length-1)];
+    const xpInLevel=xp-lv.min;
+    const xpToNext=nextLv.min-lv.min;
+    const lvPct=lv.index===LEVELS.length-1?100:Math.min(Math.round(xpInLevel/xpToNext*100),100);
+
+    let totOk=0,totAll=0;
+    Object.values(hs).forEach(s=>{totOk+=s.ok;totAll+=s.total;});
+    const globalRate=totAll>0?Math.round(totOk/totAll*100):0;
+
+    // Weekly challenges
+    const weekId=getWeekId(todayStr());
+    const weekStart=getWeekDates(todayStr())[0];
+    const challenges=pickChallenges(weekId);
+    const weekStats=getWeekStats(weekStart);
+
+    // Badges
+    const unlockedIds=new Set((gameState.badgesUnlocked||[]).map(b=>b.id));
+
+    function addObj() {
+      if(!newName.trim()) return;
+      setObjectives(p=>[...p,{id:Date.now().toString(),name:newName.trim(),color:newColor,startDate:newStart||todayStr(),endDate:hasEnd&&newEnd?newEnd:null,frequency:newFreq,weeklyTarget:newFreq==="weekly"?newTarget:1}]);
+      setNewName("");setShowAdd(false);setHasEnd(false);setNewEnd("");setNewFreq("daily");setNewTarget(3);
+    }
+
+    return (
+      <div style={{display:"flex",flexDirection:"column",gap:16}}>
+        <h2 style={{fontFamily:'"Cormorant Garamond",serif',fontSize:30,color:"#E8E8F0",margin:0,fontWeight:600}}>Bilan {y}</h2>
+
+        {/* Level card */}
+        <div style={{...card,background:`linear-gradient(135deg,#13131A,${lv.color}22)`}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+            <div style={{display:"flex",alignItems:"center",gap:10}}>
+              <span style={{fontSize:28}}>{lv.icon}</span>
+              <div>
+                <div style={{fontFamily:'"Cormorant Garamond",serif',fontSize:20,color:lv.color,fontWeight:600}}>{lv.name}</div>
+                <div style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#6B6B8A"}}>{xp} XP total</div>
+              </div>
+            </div>
+            {lv.index<LEVELS.length-1&&<div style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#3A3A55"}}>{nextLv.name} dans {nextLv.min-xp} XP</div>}
+          </div>
+          <div style={{height:6,background:"#252535",borderRadius:3,overflow:"hidden"}}>
+            <div style={{height:"100%",width:`${lvPct}%`,background:`linear-gradient(90deg,${lv.color},${lv.color}CC)`,borderRadius:3,transition:"width 0.8s ease"}}/>
+          </div>
+          <div style={{display:"flex",justifyContent:"space-between",marginTop:4}}>
+            <span style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#3A3A55"}}>{lv.min} XP</span>
+            {lv.index<LEVELS.length-1&&<span style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#3A3A55"}}>{nextLv.min} XP</span>}
+          </div>
+        </div>
+
+        {/* KPI */}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10}}>
+          {[{l:"Taux global",v:`${globalRate}%`,sub:`${totOk}/${totAll} réussies`,c:"#F4C842"},{l:"Série actuelle",v:`${st}j`,sub:"jours parfaits",c:"#4ADE80"},{l:"Meilleur record",v:`${bs}j`,sub:"record absolu",c:"#A78BFA"}].map(({l,v,sub,c})=>(
+            <div key={l} style={{...card,textAlign:"center",padding:16}}>
+              <div style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#6B6B8A",textTransform:"uppercase",letterSpacing:1.5,marginBottom:8}}>{l}</div>
+              <div style={{fontFamily:'"Cormorant Garamond",serif',fontSize:34,color:c,fontWeight:600,lineHeight:1}}>{v}</div>
+              <div style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#3A3A55",marginTop:4}}>{sub}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Weekly challenges */}
+        <div style={card}>
+          <div style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#3A3A55",letterSpacing:1.5,textTransform:"uppercase",marginBottom:14}}>⚔️ Défis de la semaine</div>
+          {challenges.map(ch=>{
+            const done=ch.check(weekStats);
+            let prog=0,target=1;
+            if(ch.id==="c1"||ch.id==="c2") { prog=weekStats.sport; target=ch.id==="c1"?5:7; }
+            else if(ch.id==="c3"||ch.id==="c4") { prog=weekStats.nutrition; target=ch.id==="c3"?5:7; }
+            else if(ch.id==="c5"||ch.id==="c6") { prog=weekStats.formation; target=ch.id==="c5"?5:7; }
+            else if(ch.id==="c7"||ch.id==="c8"||ch.id==="c9") { prog=weekStats.perfect; target=ch.id==="c7"?3:ch.id==="c8"?5:7; }
+            const pct=Math.min(prog/target*100,100);
+            return (
+              <div key={ch.id} style={{marginBottom:12,padding:"12px 14px",background:"#0A0A0F",borderRadius:10,border:`1px solid ${done?"#4ADE8044":"#1A1A24"}`}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+                  <div style={{display:"flex",alignItems:"center",gap:8}}>
+                    <span>{ch.emoji}</span>
+                    <span style={{fontFamily:'"DM Mono",monospace',fontSize:12,color:done?"#4ADE80":"#C8C8E0"}}>{ch.label}</span>
+                    {done&&<span style={{fontSize:11}}>✓</span>}
+                  </div>
+                  <span style={{fontFamily:'"DM Mono",monospace',fontSize:11,color:done?"#4ADE80":"#F4C842"}}>+{ch.xp} XP</span>
+                </div>
+                <div style={{height:4,background:"#252535",borderRadius:2,overflow:"hidden"}}>
+                  <div style={{height:"100%",width:`${pct}%`,background:done?"#4ADE80":"#F4C842",borderRadius:2,transition:"width 0.5s ease"}}/>
+                </div>
+                <div style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#3A3A55",marginTop:4}}>{prog}/{target}</div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Habits stats */}
+        <div style={card}>
+          <div style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#3A3A55",letterSpacing:1.5,textTransform:"uppercase",marginBottom:16}}>Détail par habitude</div>
+          {MAIN_HABITS.map(h=>{
+            const s=hs[h.id],rate=s.total>0?Math.round(s.ok/s.total*100):0;
+            return (
+              <div key={h.id} style={{marginBottom:16}}>
+                <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}>
+                  <span style={{fontFamily:'"DM Mono",monospace',fontSize:12,color:"#C8C8E0"}}>{h.emoji} {h.label}</span>
+                  <span style={{fontFamily:'"DM Mono",monospace',fontSize:12,color:h.color}}>{rate}% <span style={{color:"#3A3A55"}}>({s.ok}/{s.total})</span></span>
+                </div>
+                <div style={{height:6,background:"#252535",borderRadius:3,overflow:"hidden"}}>
+                  <div style={{height:"100%",width:`${rate}%`,background:h.color,borderRadius:3,transition:"width 0.6s ease"}}/>
+                </div>
+                <div style={{display:"flex",gap:4,marginTop:4}}>
+                  <span style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#4ADE80"}}>✓ {s.ok}</span>
+                  <span style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#3A3A55"}}>·</span>
+                  <span style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#F87171"}}>✕ {s.ko}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Monthly bars */}
+        <div style={card}>
+          <div style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#3A3A55",letterSpacing:1.5,textTransform:"uppercase",marginBottom:16}}>Progression mensuelle</div>
+          <div style={{display:"flex",alignItems:"flex-end",gap:3,height:110}}>
+            {ms.map(({month:m,ok,total})=>{
+              const rate=total>0?ok/total:0,isNow=m===new Date().getMonth();
+              const h=total>0?Math.max(Math.round(rate*90),4):0;
+              return (
+                <div key={m} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:3}}>
+                  {total>0&&<div style={{fontFamily:'"DM Mono",monospace',fontSize:7,color:isNow?"#F4C842":"#6B6B8A"}}>{Math.round(rate*100)}%</div>}
+                  <div style={{width:"100%",background:"#1A1A24",borderRadius:3,display:"flex",alignItems:"flex-end",height:90}}>
+                    <div style={{width:"100%",height:h,background:isNow?"#F4C842":`rgba(244,200,66,${0.2+rate*0.6})`,borderRadius:3,transition:"height 0.6s ease"}}/>
+                  </div>
+                  <span style={{fontSize:8,color:isNow?"#F4C842":"#3A3A55",fontFamily:'"DM Mono",monospace'}}>{MONTH_NAMES[m].slice(0,3).toUpperCase()}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Badges */}
+        <div style={card}>
+          <div style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#3A3A55",letterSpacing:1.5,textTransform:"uppercase",marginBottom:16}}>
+            🏆 Palmarès — {unlockedIds.size}/{BADGES.length} badges
+          </div>
+          {["legendary","rare","common"].map(rar=>(
+            <div key={rar} style={{marginBottom:20}}>
+              <div style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:RARITY[rar].color,letterSpacing:1.5,textTransform:"uppercase",marginBottom:10}}>{RARITY[rar].label}</div>
+              <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(130px,1fr))",gap:8}}>
+                {BADGES.filter(b=>b.rarity===rar).map(b=>{
+                  const got=unlockedIds.has(b.id);
+                  const unlockedInfo=(gameState.badgesUnlocked||[]).find(u=>u.id===b.id);
+                  return (
+                    <div key={b.id} style={{
+                      padding:"12px 10px",background:got?"#0A0A0F":"#0A0A0F",borderRadius:10,textAlign:"center",
+                      border:`1px solid ${got?RARITY[b.rarity].color+"66":"#1A1A24"}`,
+                      opacity:got?1:.4,transition:"all 0.3s",
+                      boxShadow:got?RARITY[b.rarity].glow:"none",
+                    }}>
+                      <div style={{fontSize:28,marginBottom:6,filter:got&&b.rarity==="legendary"?"drop-shadow(0 0 8px #F4C842)":"none"}}>{b.emoji}</div>
+                      <div style={{fontFamily:'"DM Mono",monospace',fontSize:11,color:got?RARITY[b.rarity].color:"#6B6B8A",marginBottom:4,fontWeight:600}}>{b.name}</div>
+                      <div style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#3A3A55",lineHeight:1.4}}>{b.desc}</div>
+                      {got&&unlockedInfo&&<div style={{fontFamily:'"DM Mono",monospace',fontSize:8,color:RARITY[b.rarity].color,marginTop:6,opacity:.7}}>{new Date(unlockedInfo.unlockedAt+"T12:00:00").toLocaleDateString("fr-FR",{day:"numeric",month:"short"})}</div>}
+                      <div style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#3A3A55",marginTop:4}}>+{b.xp} XP</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Objectives management */}
+        <div style={card}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+            <div style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#3A3A55",letterSpacing:1.5,textTransform:"uppercase"}}>Objectifs secondaires</div>
+            <button onClick={()=>setShowAdd(!showAdd)} style={{background:"#252535",border:"none",color:"#C8C8E0",borderRadius:7,padding:"5px 12px",cursor:"pointer",fontSize:11,fontFamily:'"DM Mono",monospace'}}>{showAdd?"Annuler":"+ Ajouter"}</button>
+          </div>
+
+          {showAdd&&(
+            <div style={{background:"#0A0A0F",borderRadius:12,padding:16,marginBottom:16,display:"flex",flexDirection:"column",gap:12}}>
+              <div style={{display:"flex",gap:10,alignItems:"center"}}>
+                <input value={newName} onChange={e=>setNewName(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addObj()} placeholder="Nom de l'objectif..."
+                  style={{flex:1,background:"#13131A",border:"1px solid #252535",borderRadius:8,padding:"9px 12px",color:"#E8E8F0",fontFamily:'"DM Mono",monospace',fontSize:12,outline:"none"}}/>
+                <div style={{display:"flex",gap:5,flexWrap:"wrap"}}>
+                  {OBJ_COLORS.map(c=>(
+                    <div key={c} onClick={()=>setNewColor(c)} style={{width:20,height:20,borderRadius:"50%",background:c,cursor:"pointer",flexShrink:0,border:`2px solid ${newColor===c?"#fff":"transparent"}`,boxSizing:"border-box"}}/>
+                  ))}
+                </div>
+              </div>
+              <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+                <div style={{display:"flex",alignItems:"center",gap:6}}>
+                  <span style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#6B6B8A"}}>Début</span>
+                  <input type="date" value={newStart} onChange={e=>setNewStart(e.target.value)} style={{background:"#13131A",border:"1px solid #252535",borderRadius:8,padding:"6px 10px",color:"#E8E8F0",fontFamily:'"DM Mono",monospace',fontSize:11,outline:"none"}}/>
+                </div>
+                <div style={{display:"flex",alignItems:"center",gap:8}}>
+                  <label style={{display:"flex",alignItems:"center",gap:6,cursor:"pointer"}}>
+                    <input type="checkbox" checked={hasEnd} onChange={e=>setHasEnd(e.target.checked)} style={{accentColor:"#F4C842",width:14,height:14}}/>
+                    <span style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#6B6B8A"}}>Date de fin</span>
+                  </label>
+                  {hasEnd&&<input type="date" value={newEnd} onChange={e=>setNewEnd(e.target.value)} min={newStart} style={{background:"#13131A",border:"1px solid #252535",borderRadius:8,padding:"6px 10px",color:"#E8E8F0",fontFamily:'"DM Mono",monospace',fontSize:11,outline:"none"}}/>}
+                </div>
+              </div>
+              <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+                <span style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#6B6B8A"}}>Fréquence</span>
+                {[{v:"daily",l:"Quotidien"},{v:"weekly",l:"Hebdomadaire"}].map(({v,l})=>(
+                  <button key={v} onClick={()=>setNewFreq(v)} style={{background:newFreq===v?"#F4C842":"#1A1A24",color:newFreq===v?"#000":"#6B6B8A",border:`1px solid ${newFreq===v?"#F4C842":"#252535"}`,borderRadius:8,padding:"6px 14px",cursor:"pointer",fontFamily:'"DM Mono",monospace',fontSize:11,fontWeight:newFreq===v?700:400,transition:"all 0.15s"}}>{l}</button>
+                ))}
+                {newFreq==="weekly"&&(
+                  <div style={{display:"flex",alignItems:"center",gap:6}}>
+                    <button onClick={()=>setNewTarget(t=>Math.max(1,t-1))} style={{width:28,height:28,borderRadius:6,border:"1px solid #252535",background:"#1A1A24",color:"#C8C8E0",cursor:"pointer",fontSize:16}}>−</button>
+                    <span style={{fontFamily:'"DM Mono",monospace',fontSize:16,color:"#F4C842",minWidth:20,textAlign:"center"}}>{newTarget}</span>
+                    <button onClick={()=>setNewTarget(t=>Math.min(7,t+1))} style={{width:28,height:28,borderRadius:6,border:"1px solid #252535",background:"#1A1A24",color:"#C8C8E0",cursor:"pointer",fontSize:16}}>+</button>
+                    <span style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#6B6B8A"}}>fois/sem</span>
+                  </div>
+                )}
+              </div>
+              <button onClick={addObj} style={{background:"#F4C842",border:"none",color:"#000",borderRadius:9,padding:10,cursor:"pointer",fontFamily:'"DM Mono",monospace',fontSize:12,fontWeight:700}}>Créer l'objectif</button>
+            </div>
+          )}
+
+          {objectives.length===0&&!showAdd&&(
+            <div style={{textAlign:"center",color:"#252535",fontFamily:'"DM Mono",monospace',fontSize:12,padding:24}}>Aucun objectif — ajoutez-en un !</div>
+          )}
+
+          {objectives.map(obj=>{
+            const isW=obj.frequency==="weekly";
+            let rateLabel="",subLabel="";
+            if(isW){const{success:sw,total:tw}=weeklyObjStats(obj,y);const r=tw>0?Math.round(sw/tw*100):0;rateLabel=`${r}%`;subLabel=`${sw}/${tw} sem.`;}
+            else{const{ok,total}=dailyObjStats(obj,y);const r=total>0?Math.round(ok/total*100):0;rateLabel=`${r}%`;subLabel=`${ok}/${total} j.`;}
+            return (
+              <div key={obj.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"12px 14px",background:"#0A0A0F",borderRadius:10,marginBottom:6}}>
+                <div style={{display:"flex",alignItems:"center",gap:10}}>
+                  <span style={{width:10,height:10,borderRadius:"50%",background:obj.color,display:"inline-block",flexShrink:0}}/>
+                  <div>
+                    <div style={{fontFamily:'"DM Mono",monospace',fontSize:12,color:"#C8C8E0",display:"flex",alignItems:"center",gap:8}}>
+                      {obj.name}
+                      <span style={{fontSize:9,color:obj.color,background:obj.color+"22",padding:"2px 7px",borderRadius:4}}>{isW?`${obj.weeklyTarget}×/sem`:"quotidien"}</span>
+                    </div>
+                    <div style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#3A3A55",marginTop:2}}>
+                      {new Date(obj.startDate+"T12:00:00").toLocaleDateString("fr-FR",{day:"numeric",month:"short",year:"numeric"})}
+                      {obj.endDate?` → ${new Date(obj.endDate+"T12:00:00").toLocaleDateString("fr-FR",{day:"numeric",month:"short",year:"numeric"})}`:" → indéfini"}
+                    </div>
+                  </div>
+                </div>
+                <div style={{display:"flex",alignItems:"center",gap:12}}>
+                  <div style={{textAlign:"right"}}>
+                    <div style={{fontFamily:'"DM Mono",monospace',fontSize:16,color:obj.color,fontWeight:600}}>{rateLabel}</div>
+                    <div style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#3A3A55"}}>{subLabel}</div>
+                  </div>
+                  <button onClick={()=>{if(window.confirm(`Supprimer "${obj.name}" ?`))setObjectives(p=>p.filter(o=>o.id!==obj.id));}} style={{background:"none",border:"none",color:"#3A3A55",cursor:"pointer",fontSize:18,padding:2,lineHeight:1}}>×</button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     HEADER XP SECTION
+  ═══════════════════════════════════════════════════════════════════════ */
+  function HeaderXP() {
+    const xp=computeXP();
+    const lv=getLevel(xp);
+    const st=currentStreak();
+    const nextLv=LEVELS[Math.min(lv.index+1,LEVELS.length-1)];
+    const pct=lv.index===LEVELS.length-1?100:Math.min(Math.round((xp-lv.min)/(nextLv.min-lv.min)*100),100);
+    const flameSize=st===0?0:st<7?16:st<14?20:st<30?24:st<100?30:36;
+    const flameGlow=st>=30?"drop-shadow(0 0 8px #F4C842)":st>=7?"drop-shadow(0 0 4px #FB923C)":"none";
+
+    return (
+      <div style={{display:"flex",alignItems:"center",gap:12,padding:"8px 20px",borderBottom:"1px solid #1A1A24",background:"#0A0A0F"}}>
+        <div style={{display:"flex",alignItems:"center",gap:6,flexShrink:0}}>
+          {st>0&&<span style={{fontSize:flameSize,lineHeight:1,filter:flameGlow,animation:st>=7?"flameAnim 1.5s ease-in-out infinite":"none",transition:"font-size 0.3s"}} title={`${st} jours de série`}>🔥</span>}
+          {st>0&&<span style={{fontFamily:'"DM Mono",monospace',fontSize:11,color:st>=30?"#F4C842":st>=7?"#FB923C":"#6B6B8A",fontWeight:600}}>{st}j</span>}
+        </div>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:3}}>
+            <span style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:lv.color,fontWeight:600}}>{lv.icon} {lv.name}</span>
+            <span style={{fontFamily:'"DM Mono",monospace',fontSize:9,color:"#3A3A55"}}>{xp} XP</span>
+          </div>
+          <div style={{height:4,background:"#1A1A24",borderRadius:2,overflow:"hidden"}}>
+            <div style={{height:"100%",width:`${pct}%`,background:`linear-gradient(90deg,${lv.color},${lv.color}AA)`,borderRadius:2,transition:"width 0.6s ease"}}/>
+          </div>
+        </div>
+        <div style={{fontFamily:'"DM Mono",monospace',fontSize:10,color:"#3A3A55",flexShrink:0}}>
+          {(gameState.badgesUnlocked||[]).length}/{BADGES.length} 🏆
+        </div>
+      </div>
+    );
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     ROOT RENDER
+  ═══════════════════════════════════════════════════════════════════════ */
+  return (
+    <>
+      <style>{`
+        *{box-sizing:border-box}
+        body{margin:0;background:#0A0A0F}
+        button{transition:filter 0.15s}
+        button:hover{filter:brightness(1.15)}
+        @keyframes slideUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+        @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+        @keyframes popIn{from{opacity:0;transform:scale(0.5)}to{opacity:1;transform:scale(1)}}
+        @keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
+        @keyframes pulseBig{0%,100%{transform:scale(1);filter:drop-shadow(0 0 12px #F4C842)}50%{transform:scale(1.12);filter:drop-shadow(0 0 24px #F4C842)}}
+        @keyframes flameAnim{0%,100%{transform:scale(1) rotate(-2deg)}50%{transform:scale(1.1) rotate(2deg)}}
+        @keyframes confettiDrop{0%{opacity:1;transform:translateY(0) rotate(0deg)}100%{opacity:0;transform:translateY(200px) rotate(720deg)}}
+        ::-webkit-scrollbar{width:4px;height:4px}
+        ::-webkit-scrollbar-track{background:#0A0A0F}
+        ::-webkit-scrollbar-thumb{background:#252535;border-radius:2px}
+        input[type="date"]::-webkit-calendar-picker-indicator{filter:invert(0.5)}
+        input::placeholder{color:#3A3A55}
+      `}</style>
+
+      {popupBadge&&<BadgePopup badge={popupBadge}/>}
+
+      <div style={{background:"#0A0A0F",minHeight:"100vh",color:"#E8E8F0",fontFamily:'"DM Mono",monospace',paddingBottom:60}}>
+        {/* Header */}
+        <div style={{background:"#0A0A0F",position:"sticky",top:0,zIndex:20}}>
+          <div style={{maxWidth:860,margin:"0 auto",padding:"16px 20px 0"}}>
+            <div style={{display:"flex",alignItems:"flex-end",justifyContent:"space-between",marginBottom:12}}>
+              <div>
+                <div style={{fontFamily:'"Cormorant Garamond",serif',fontSize:28,fontWeight:600,color:"#E8E8F0",lineHeight:1,letterSpacing:-0.5}}>MOMENTUM</div>
+                <div style={{fontSize:9,color:"#3A3A55",letterSpacing:3,marginTop:2}}>JOURNAL DE PROGRESSION</div>
+              </div>
+              <div style={{textAlign:"right"}}>
+                <div style={{fontFamily:'"Cormorant Garamond",serif',fontSize:14,color:"#F4C842"}}>{todayStr().split("-").reverse().join("/")}</div>
+                <div style={{fontSize:9,color:"#3A3A55",marginTop:1}}>Aujourd'hui</div>
+              </div>
+            </div>
+            <div style={{display:"flex",gap:0,borderBottom:"1px solid #1A1A24"}}>
+              {[{id:"month",l:"Mois"},{id:"year",l:"Année"},{id:"stats",l:"Bilan"}].map(({id,l})=>(
+                <button key={id} onClick={()=>setView(id)} style={tabBtn(view===id)}>{l}</button>
+              ))}
+            </div>
+          </div>
+          <div style={{maxWidth:860,margin:"0 auto"}}>
+            <HeaderXP/>
+          </div>
+        </div>
+
+        <div style={{maxWidth:860,margin:"0 auto",padding:"24px 20px"}}>
+          {view==="month"&&<MonthView/>}
+          {view==="year"&&<YearView/>}
+          {view==="stats"&&<StatsView/>}
+        </div>
+      </div>
+    </>
+  );
+}
+
+    // Mount
+    const rootEl = document.getElementById('root');
+    const reactRoot = ReactDOM.createRoot(rootEl);
+    reactRoot.render(<App />);
+  </script>
+</body>
+</html>
